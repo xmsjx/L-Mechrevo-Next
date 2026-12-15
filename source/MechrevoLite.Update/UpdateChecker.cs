@@ -53,6 +53,7 @@ internal static class UpdateChecker
 	internal const string GitHubOwner = "xmsjx";
 	internal const string GitHubRepo = "MROToolkit";
 	internal const string GitHubReleasesApi = "https://api.github.com/repos/" + GitHubOwner + "/" + GitHubRepo + "/releases?per_page=30";
+	private const bool MROToolkitMigration = true;
 
 	/// <summary>从 GitHub Releases 读取最新应用包（排除 GCU 服务包等非应用发布）。</summary>
 	internal static async Task<UpdateInfo?> CheckGitHubAsync(bool force = false, string? versionOverride = null)
@@ -173,19 +174,22 @@ internal static class UpdateChecker
 			string normalized = tag!.TrimStart('v', 'V');
 			if (!UpdatePolicy.IsSaneVersion(normalized)) continue;
 			JArray? assets = release["assets"] as JArray;
-			// 更新包发布不一定附带 setup（只有 DLL 更新时也应可检测）；只要资产里
-			// 有可用的 update.zip/7z 或 setup.exe 就纳入候选。
-			bool hasUsableAsset = assets?.OfType<JObject>().Any(a =>
+			bool hasUpdateAsset = assets?.OfType<JObject>().Any(a =>
 			{
 				string? name = Clean(a.Value<string>("name"));
 				if (name == null) return false;
-				bool isUpdate = name.Contains("update", StringComparison.OrdinalIgnoreCase)
+				return name.Contains("update", StringComparison.OrdinalIgnoreCase)
 					&& (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
 						|| name.EndsWith(".7z", StringComparison.OrdinalIgnoreCase));
-				bool isSetup = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-					&& name.Contains("setup", StringComparison.OrdinalIgnoreCase);
-				return isUpdate || isSetup;
 			}) == true;
+			bool hasSetupAsset = assets?.OfType<JObject>().Any(a =>
+			{
+				string? name = Clean(a.Value<string>("name"));
+				return name != null
+					&& name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+					&& name.Contains("setup", StringComparison.OrdinalIgnoreCase);
+			}) == true;
+			bool hasUsableAsset = MROToolkitMigration ? hasSetupAsset : hasUpdateAsset || hasSetupAsset;
 			if (!hasUsableAsset) continue;
 			// 按发布时间取最新 Release，不再按版本号挑“最高版本”。
 			DateTime published = ReleasePublishedAt(release);
@@ -214,8 +218,8 @@ internal static class UpdateChecker
 			return name != null && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
 				&& name.Contains("setup", StringComparison.OrdinalIgnoreCase);
 		});
-		// 优先更新包；没有更新包才回退安装包。
-		JObject? chosenAsset = updateAsset ?? setupAsset;
+		// 迁移后的版本号体系与旧版不同，优先使用完整安装包完成切换。
+		JObject? chosenAsset = MROToolkitMigration ? setupAsset ?? updateAsset : updateAsset ?? setupAsset;
 		string? downloadUrl = Clean(chosenAsset?.Value<string>("browser_download_url"));
 		string? digest = Clean(chosenAsset?.Value<string>("digest"));
 		string? sha256 = null;
@@ -231,7 +235,7 @@ internal static class UpdateChecker
 		string? externalGcuUrl = null;
 		long? externalGcuSize = null;
 		string? externalGcuSha256 = null;
-		if (chosenName != null && chosenName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+		if (!MROToolkitMigration && chosenName != null && chosenName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
 		{
 			JObject? gcuAsset = FindExternalGcuAsset(releases);
 			if (gcuAsset != null)
@@ -249,7 +253,9 @@ internal static class UpdateChecker
 		string? page = Clean(newest.Value<string>("html_url"));
 		string? notes = Clean(newest.Value<string>("body"));
 		string? date = Clean(newest.Value<string>("published_at"));
-		bool available = IsNewerGitHub(latest, currentVersion);
+		bool available = MROToolkitMigration
+			? setupAsset != null && !string.Equals(latest, currentVersion, StringComparison.OrdinalIgnoreCase)
+			: IsNewerGitHub(latest, currentVersion);
 		return new UpdateInfo(currentVersion, latest, "github", false, available, date, notes,
 			chosenName, size, sha256, downloadUrl, page, null,
 			externalGcuName, externalGcuUrl, externalGcuSize, externalGcuSha256);
