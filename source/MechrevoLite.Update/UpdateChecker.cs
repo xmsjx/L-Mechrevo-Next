@@ -51,7 +51,7 @@ internal static class UpdateChecker
 	}
 
 	internal const string GitHubOwner = "xmsjx";
-	internal const string GitHubRepo = "L-Mechrevo-Next";
+	internal const string GitHubRepo = "MROToolkit";
 	internal const string GitHubReleasesApi = "https://api.github.com/repos/" + GitHubOwner + "/" + GitHubRepo + "/releases?per_page=30";
 
 	/// <summary>从 GitHub Releases 读取最新应用包（排除 GCU 服务包等非应用发布）。</summary>
